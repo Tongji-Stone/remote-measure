@@ -1,6 +1,9 @@
 """Aspect-preserving preview pane with normalized selection coordinates."""
 
+import colorsys
 import tkinter as tk
+
+import numpy as np
 from tkinter import ttk
 
 
@@ -30,6 +33,8 @@ class CameraPreview(ttk.Frame):
         self.source_box = (0., 0., 1., 1.)
         self.drag_start = None
         self.drag_kind = None
+        self.board_corners = []
+        self.show_exposure_warning = False
 
     def set_frame(self, frame):
         self.frame = frame
@@ -42,9 +47,18 @@ class CameraPreview(ttk.Frame):
     def show_message(self, message):
         self.frame = self.photo = self.image_box = self.drag_start = None
         self.drag_kind = None
+        self.board_corners = []
+        self.canvas.delete('board_corner')
         self.title.configure(text=self.name)
         self.canvas.itemconfigure(self.image_id, image='')
         self.canvas.itemconfigure(self.text_id, text=message)
+        for rect in self.rects.values():
+            self.canvas.itemconfigure(rect, state='hidden')
+
+    def reset_selection(self):
+        self.exposure_roi = self.focus_roi = None
+        self.drag_kind = self.drag_start = None
+        self.set_focus_zoom(False)
         for rect in self.rects.values():
             self.canvas.itemconfigure(rect, state='hidden')
 
@@ -89,6 +103,22 @@ class CameraPreview(ttk.Frame):
         display_width = max(1, round(image.width * scale))
         display_height = max(1, round(image.height * scale))
         image = image.resize((display_width, display_height), Image.Resampling.BILINEAR)
+        if self.show_exposure_warning:
+            # 根据原始 8 位画面的像素计算掩码，绝不修改 self.frame。
+            # 彩色图任一通道接近饱和即提示过亮；三个通道均很低才提示过暗。
+            original = self.frame
+            intensity_max = original.max(axis=2) if original.ndim == 3 else original
+            high = Image.fromarray((intensity_max >= 250).astype(np.uint8) * 255)
+            low = Image.fromarray((intensity_max <= 5).astype(np.uint8) * 255)
+            if zoom:
+                high = high.crop((left, top, right, bottom))
+                low = low.crop((left, top, right, bottom))
+            high = np.asarray(high.resize((display_width, display_height), Image.Resampling.NEAREST)) > 0
+            low = np.asarray(low.resize((display_width, display_height), Image.Resampling.NEAREST)) > 0
+            display = np.array(image.convert('RGB'), copy=True)
+            display[high] = (255, 32, 32)
+            display[low] = (48, 100, 255)
+            image = Image.fromarray(display)
         self.photo = ImageTk.PhotoImage(image)
         left, top = (width - display_width) // 2, (height - display_height) // 2
         self.image_box = (left, top, display_width, display_height)
@@ -98,6 +128,25 @@ class CameraPreview(ttk.Frame):
         for kind, box in (('focus', None if zoom else roi), ('exposure', self.exposure_roi)):
             if self.drag_kind != kind:
                 self.draw_box(kind, box)
+        self.canvas.delete('board_corner')
+        sx0, sy0, sx1, sy1 = self.source_box
+        # ID 决定网格的行列；只连接确实存在的相邻角点，遮挡处不跨空缺。
+        points = {(int(row), int(col)): (x, y) for x, y, row, col in self.board_corners}
+        columns = max((col for _, col in points), default=0) + 1
+        for (row, col), (x, y) in points.items():
+            if not (sx0 <= x <= sx1 and sy0 <= y <= sy1):
+                continue
+            px = left + (x-sx0)*display_width/(sx1-sx0)
+            py = top + (y-sy0)*display_height/(sy1-sy0)
+            rgb = colorsys.hsv_to_rgb(col / max(1, columns), 1., 1.)
+            color = '#%02x%02x%02x' % tuple(round(v*255) for v in rgb)
+            adjacent = points.get((row + 1, col))
+            if adjacent and sx0 <= adjacent[0] <= sx1 and sy0 <= adjacent[1] <= sy1:
+                qx = left + (adjacent[0]-sx0)*display_width/(sx1-sx0)
+                qy = top + (adjacent[1]-sy0)*display_height/(sy1-sy0)
+                canvas.create_line(px, py, qx, qy, fill=color, width=2, tags='board_corner')
+            canvas.create_oval(px-4, py-4, px+4, py+4, fill=color,
+                               outline='black', width=1, tags='board_corner')
 
     def point(self, x, y, clamp=False):
         """Map a canvas point to the full image, accounting for padding and zoom."""

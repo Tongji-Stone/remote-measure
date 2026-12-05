@@ -1,38 +1,39 @@
-"""Run a structured-light scan with an ESP32 turntable."""
+"""Capture an object using the wired Nano turntable."""
+
 import argparse
 import sys
-from turntable_control import Turntable
+
+from wired_gimbal import DEFAULT_INTERVAL_MS, INTERVALS_MS, ObjectMotion, WiredGimbal, usb_ports
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Capture automatically after each 512-half-step turn.')
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--port', help='USB serial port, e.g. COM4')
+    parser.add_argument('--views', type=int, default=10)
+    parser.add_argument('--interval-ms', type=int, choices=INTERVALS_MS, default=DEFAULT_INTERVAL_MS)
+    parser.add_argument('--settle', type=float, default=1.0)
+    parser.add_argument('--tilt', type=float, help='Optional fixed tilt command angle, 0–180°')
+    parser.add_argument('--loop', action='store_true')
     parser.add_argument('--exposure-us', type=float)
     parser.add_argument('--gain-db', type=float)
-    parser.add_argument('--url', default='http://192.168.4.1', help='ESP32 address (default: http://192.168.4.1)')
-    parser.add_argument('--views', type=int, default=8, help='Number of non-repeat views around one turn')
-    parser.add_argument('--auto-exposure', action='store_true')
-    parser.add_argument('--loop', action='store_true', help='Capture an additional 360-degree repeat view')
-    parser.add_argument('--settle', type=float, default=1.0, help='Seconds to wait after movement stops')
+    parser.add_argument('--projection', choices=('m8_usb', 'hdmi'), default='m8_usb')
     args = parser.parse_args()
-    url = args.url.strip()
-    if url and '://' not in url:
-        url = 'http://' + url
-    if not 1 <= args.views <= 128:
-        raise ValueError('采集组数应为 1～128')
-    steps = round(4096 / args.views)
-    angle = steps * 360.0 / 4096.0
-    controller = Turntable(url, views=args.views + int(args.loop), steps=steps, settle_seconds=args.settle)
-    print('检查转台状态……', flush=True)
-    controller.check_idle()
-    print(f'将采集 {args.views} 个非回环视角，回环 {int(args.loop)} 组；每次正转 {steps} 半步、间隔 3 ms，名义 {angle:.3f}°。', flush=True)
-    print('请保持物体固定并关闭其他控制操作；在预览窗口按空格开始，转动时可按 Q 停止。', flush=True)
+    ports = usb_ports() if not args.port else []
+    port = args.port or (ports[0] if len(ports) == 1 else None)
+    if not port:
+        parser.error('请用 --port 指定 Nano 的 USB 串口。')
+
     from calibration_capture import main as capture
-    capture(mode='object', nominal_step_degrees=angle, auto_turntable=controller, exposure_us=args.exposure_us, gain_db=args.gain_db, auto_exposure=args.auto_exposure)
+    with WiredGimbal(port, args.interval_ms, args.settle) as gimbal:
+        motion = ObjectMotion(gimbal, args.views, args.loop, args.tilt)
+        print(f'{port} 已连接。预览窗口按空格开始，按 Q 停止。', flush=True)
+        capture(mode='object', auto_turntable=motion, nominal_step_degrees=motion.nominal_step_degrees,
+                exposure_us=args.exposure_us, gain_db=args.gain_db, projection_backend=args.projection)
 
 
 if __name__ == '__main__':
     try:
         main()
     except Exception as exc:
-        print('Error:', exc, flush=True)
+        print(f'采集失败：{exc}', flush=True)
         sys.exit(1)

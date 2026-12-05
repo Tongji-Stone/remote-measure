@@ -113,7 +113,7 @@ def solve_camera(dirs, source, recorded, target, size):
             raise ValueError(f'{folder.name}: 相机图像尺寸不一致')
         world, pixels, ids = target.observe(white)
         board_path = capture / 'board.png'
-        if source == 'usb' and board_path.is_file():
+        if board_path.is_file():
             board_image = read(board_path)
             if board_image.shape == shape:
                 alternate = target.observe(board_image)

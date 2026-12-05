@@ -129,7 +129,9 @@ def exposure_levels(control):
     if values is not None:
         lower, upper, step, _, flags = values
         if flags & MANUAL and step > 0:
-            return range(lower, upper + 1, step)
+            # FHD C3 在 1080p MJPG 实测 -13～-10 虽回读成功，
+            # 图像却保留上一个曝光；仅提供本机实测能响应的 -9 及以上档位。
+            return [value for value in range(lower, upper + 1, step) if value >= -9]
     return range(0)
 
 
@@ -157,7 +159,7 @@ def set_exposure(control, value, mode=MANUAL):
 
 def lock_texture_settings(control, proc_amp, levels, restore, requested_us=None):
     restore.callback(set_exposure, control, *read_exposure(control))
-    actual_us = set_manual_exposure(control, levels, 977 if requested_us is None else requested_us)
+    actual_us = set_manual_exposure(control, levels, exposure_us(levels[0]) if requested_us is None else requested_us)
     settings = {'exposure_us': actual_us}
     for property_id, key, name in ((GAIN, 'gain', '增益'), (WHITE_BALANCE, 'white_balance_k', '白平衡')):
         values = control_values(proc_amp, property_id)
@@ -181,6 +183,8 @@ def exposure_us(level):
 def set_manual_exposure(control, levels, requested_us):
     if not levels:
         raise RuntimeError('USB 相机未提供手动档位')
+    if requested_us < exposure_us(levels[0]) - 0.5:
+        raise ValueError(f'该 USB 相机短曝光档经实测不生效；请选择至少 {exposure_us(levels[0]):.0f} 微秒')
     requested_level = math.log2(requested_us) - math.log2(1e6)
     level = min(levels, key=lambda value: abs(value - requested_level))
     original = read_exposure(control)

@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="步进转台和俯仰舵机的本地三维控制台">
+  <title>云台控制台</title>
+  <link rel="stylesheet" href="/console.css">
+  <script type="module" src="/console.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="shell top-inner">
+      <div class="brand">
+        <div class="brand-symbol" aria-hidden="true"><i></i><i></i><i></i></div>
+        <div><h1>云台控制台</h1><p>步进转台 · 俯仰舵机</p></div>
+      </div>
+      <div class="connection">
+        <span id="link" class="link-state" data-state="offline"><i></i><span>未连接</span></span>
+        <div class="select-wrap"><select id="ports" aria-label="USB 串口"><option value="">搜索串口中</option></select></div>
+        <button id="refresh" class="subtle" type="button">刷新</button>
+        <button id="connect" class="primary" type="button" disabled>连接 Nano</button>
+      </div>
+    </div>
+  </header>
+  <main class="shell">
+    <div class="dashboard">
+      <section class="panel main-panel" aria-labelledby="overview-title">
+        <div class="panel-head">
+          <div><h2 id="overview-title">三维视图</h2><p>拖动旋转视角，滚轮缩放模型</p></div>
+          <button id="reset-view" class="subtle" type="button">还原视角</button>
+        </div>
+        <div class="stage">
+          <canvas id="scene" aria-label="步进转台和俯仰舵机的三维示意模型">三维云台示意图</canvas>
+          <div class="legend"><span><i class="mint"></i>底座旋转</span><span><i class="amber"></i>舵机俯仰</span></div>
+        </div>
+        <div class="readouts">
+          <div class="readout"><span>旋转估算角</span><strong id="yaw">—</strong><small id="step-info">连接后从当前位置计数</small></div>
+          <div class="readout"><span>最近俯仰指令</span><strong id="pitch">—</strong><small id="pulse-info">等待首次发送指令</small></div>
+        </div>
+      </section>
+
+      <section class="panel control-panel" aria-labelledby="controls-title">
+        <div class="panel-head">
+          <div><h2 id="controls-title">运动控制</h2><p id="motion-status">连接 Nano 后可控制两轴</p></div>
+          <button id="stop" type="button" class="danger" disabled><span class="stop-square"></span>停止输出</button>
+        </div>
+        <div class="control-body">
+          <section class="axis">
+            <div class="axis-head"><h3><i class="mint"></i>底座旋转</h3><span>D2–D5 · 步进</span></div>
+            <label class="control-label" for="step-count">每次转动</label>
+            <div class="step-options" id="step-options" role="group" aria-label="旋转步长预设">
+              <button type="button" data-steps="64" aria-pressed="true">5.6°</button>
+              <button type="button" data-steps="341" aria-pressed="false">30°</button>
+              <button type="button" data-steps="683" aria-pressed="false">60°</button>
+              <button type="button" data-steps="2048" aria-pressed="false">180°</button>
+            </div>
+            <div class="row step-input"><div class="input-unit"><input id="step-count" type="number" min="1" max="4096" value="64" step="1"><span>半步</span></div><span id="step-angle">每次约 5.63°</span></div>
+            <div class="row speed-control">
+              <label class="control-label" for="step-interval">转速</label>
+              <div class="select-wrap"><select id="step-interval">
+                <option value="4">4 ms / 半步</option>
+                <option value="6" selected>6 ms / 半步</option>
+                <option value="8">8 ms / 半步</option>
+                <option value="10">10 ms / 半步</option>
+                <option value="12">12 ms / 半步</option>
+                <option value="16">16 ms / 半步</option>
+              </select></div>
+              <span id="step-speed">约 2.44 转/分</span>
+            </div>
+            <div class="row jog">
+              <button type="button" id="reverse" disabled>反向</button>
+              <button type="button" id="forward" disabled>正向</button>
+            </div>
+            <div class="row continuous">
+              <button type="button" id="continuous-reverse" disabled>连续反转</button>
+              <button type="button" id="continuous-forward" disabled>连续正转</button>
+              <button type="button" id="base-stop" class="danger" disabled>停止旋转</button>
+            </div>
+            <div class="axis-foot">
+              <button type="button" id="zero" class="text-button" disabled>设当前位置为 0°</button>
+              <span id="base-status" role="status">底座待命</span>
+            </div>
+            <p class="axis-note">大角度或连续旋转前，请确认线束有足够余量。</p>
+          </section>
+
+          <section class="axis tilt-axis">
+            <div class="axis-head"><h3><i class="amber"></i>俯仰舵机</h3><span>D10 · 舵机</span></div>
+            <div class="tilt-target"><label for="tilt-number">目标角度</label><div class="input-unit"><input id="tilt-number" type="number" min="0" max="180" step="1" value="100"><span>°</span></div></div>
+            <input id="tilt-range" aria-label="俯仰目标角度" type="range" min="0" max="180" step="1" value="100">
+            <div class="ticks"><span>0°</span><span>90°</span><span>180°</span></div>
+            <label class="slow-option"><input type="checkbox" id="slow" aria-describedby="slow-note" disabled>缓启动</label>
+            <p class="axis-note slow-note" id="slow-note">先发送一次普通俯仰，以建立缓启动的起点。</p>
+            <div class="row tilt-send"><span id="tilt-command">1500 µs</span><div class="row"><button type="button" class="danger" id="tilt-stop" disabled>停止俯仰</button><button type="button" class="primary" id="apply" disabled>发送俯仰</button></div></div>
+            <p class="axis-note">滑动只选目标。点击发送后，舵机才动作。</p>
+          </section>
+        </div>
+      </section>
+    </div>
+    <section class="panel event-panel" aria-labelledby="events-title">
+      <div class="panel-head"><div><h2 id="events-title">运行记录</h2><p>串口连接、运动指令与板端回执</p></div></div>
+      <ol id="events" aria-label="最近运行记录"><li class="empty">等待串口连接</li></ol>
+    </section>
+    <footer>三维姿态按步数和脉宽估算。俯仰停止输出后可能随负载下垂。</footer>
+  </main>
+</body>
+</html>

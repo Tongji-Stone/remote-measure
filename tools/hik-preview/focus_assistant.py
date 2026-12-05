@@ -4,7 +4,7 @@ from calibration_capture import *
 from camera_metrics import FocusTone, focus_score
 
 
-def main(ui=None, exposure_us=50000, gain_db=0, auto_exposure=False):
+def main(ui=None, exposure_us=50000, gain_db=0, auto_exposure=False, projection_backend='hdmi'):
     if ui is None:
         ap=argparse.ArgumentParser();ap.add_argument('--exposure-us',type=float,default=50000);ap.add_argument('--gain-db',type=float,default=0);ap.add_argument('--auto-exposure',action='store_true');args=ap.parse_args()
         exposure_us,gain_db,auto_exposure=args.exposure_us,args.gain_db,args.auto_exposure
@@ -13,9 +13,13 @@ def main(ui=None, exposure_us=50000, gain_db=0, auto_exposure=False):
     if set_thread_dpi:
         set_thread_dpi.argtypes=[ctypes.c_void_p];set_thread_dpi.restype=ctypes.c_void_p
         old_dpi=set_thread_dpi(ctypes.c_void_p(-4))
-    screens=monitors()
-    if len(screens)!=2:raise RuntimeError(f'Need two extended displays; found {len(screens)}')
-    x,y,w,h=screens[1]
+    project = UsbProjector() if projection_backend == 'm8_usb' else None
+    if project:
+        w, h = M8_SIZE
+    else:
+        screens=monitors()
+        if len(screens)!=2:raise RuntimeError(f'Need two extended displays; found {len(screens)}')
+        x,y,w,h=screens[1]
     camera=MvCamera();created=opened=grabbing=False;saved={};mode=0;roi=None;best=0.0;history=[]
     tone = FocusTone() if ui is None else None
     check(MvCamera.MV_CC_Initialize(),'SDK initialization')
@@ -28,9 +32,14 @@ def main(ui=None, exposure_us=50000, gain_db=0, auto_exposure=False):
             value=MVCC_ENUMVALUE();check(camera.MV_CC_GetEnumValue(name,value),f'Read {name}');saved[name]=value.nCurValue;check(camera.MV_CC_SetEnumValue(name,0),f'Set {name} off')
         if not auto_exposure:set_float_parameter(camera,'ExposureTime',exposure_us)
         set_float_parameter(camera,'Gain',gain_db)
-        cv2.namedWindow('Projector',cv2.WINDOW_NORMAL);cv2.moveWindow('Projector',x,y);cv2.setWindowProperty('Projector',cv2.WND_PROP_FULLSCREEN,cv2.WINDOW_FULLSCREEN)
         patterns=[np.full((h,w),255,np.uint8),np.broadcast_to(((np.arange(w)//8)%2*255).astype(np.uint8),(h,w)).copy(),np.broadcast_to((((np.arange(h)//8)%2)*255).astype(np.uint8)[:,None],(h,w)).copy()]
-        cv2.imshow('Projector',patterns[0]);cv2.waitKey(300);check(camera.MV_CC_StartGrabbing(),'Start grabbing');grabbing=True
+        if project:
+            project.open()
+            project.register(patterns, (1, 46, 47))
+        else:
+            cv2.namedWindow('Projector',cv2.WINDOW_NORMAL);cv2.moveWindow('Projector',x,y);cv2.setWindowProperty('Projector',cv2.WND_PROP_FULLSCREEN,cv2.WINDOW_FULLSCREEN)
+        show_pattern(patterns[0], .3, ui, project=project)
+        check(camera.MV_CC_StartGrabbing(),'Start grabbing');grabbing=True
         if auto_exposure:
             actual=run_auto_exposure_once(camera)
             if ui is not None:ui.auto_exposure_result(actual)
@@ -55,8 +64,7 @@ def main(ui=None, exposure_us=50000, gain_db=0, auto_exposure=False):
                 if isinstance(key,tuple) and key[0]=='auto_roi':
                     try:
                         ui.log('海康调焦测光图案：' + ('白光', '竖条纹', '横条纹')[mode])
-                        result=run_roi_auto_exposure(camera,key[1][0],cancelled=ui.cancelled,
-                                                     compensation_ev=key[1][1],diagnostic=ui.log)
+                        result=run_roi_auto_exposure(camera,key[1],cancelled=ui.cancelled,diagnostic=ui.log)
                         best=0;history=[]
                     except Exception as exc:result=str(exc)
                     ui.roi_exposure_result(result)
@@ -83,7 +91,9 @@ def main(ui=None, exposure_us=50000, gain_db=0, auto_exposure=False):
                 chosen=cv2.selectROI('Focus guide',view,showCrosshair=True,fromCenter=False)
                 if chosen[2]>10 and chosen[3]>10:roi=tuple(int(a) for a in chosen);best=0;history=[]
             if key in (ord('m'),ord('M')):
-                mode=(mode+1)%3;cv2.imshow('Projector',patterns[mode]);cv2.waitKey(100);check(camera.MV_CC_ClearImageBuffer(),'Clear buffer');get_frame(camera);best=0;history=[]
+                mode = (mode + 1) % 3
+                show_pattern(patterns[mode], M8_SETTLE if project else .1, ui, project=project)
+                check(camera.MV_CC_ClearImageBuffer(),'Clear buffer');get_frame(camera);best=0;history=[]
             if key in (ord('e'),ord('E'),ord('d'),ord('D')):
                 current=MVCC_FLOATVALUE();check(camera.MV_CC_GetFloatValue('ExposureTime',current),'Read exposure')
                 factor=2.0 if key in (ord('e'),ord('E')) else 0.5
@@ -99,6 +109,7 @@ def main(ui=None, exposure_us=50000, gain_db=0, auto_exposure=False):
         if created:camera.MV_CC_DestroyHandle()
         MvCamera.MV_CC_Finalize();cv2.destroyAllWindows()
         if set_thread_dpi and old_dpi:set_thread_dpi(old_dpi)
+        if project:project.close()
 
 
 if __name__=='__main__':
